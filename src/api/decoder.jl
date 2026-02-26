@@ -16,7 +16,7 @@ Iterate over the field definitions in the message and decode each field
   - if message is not in profile (or field is not in profile), perform limited processing by:
     - use the global message number as the message name "unknown_msg_[global_mesg_num]"
     - for each field, use the field definition number as the field name "unknown_field_[field_def_num]"
-    - process invalid values by replacing them with `nothing` using the base type definition
+    - process invalid values by replacing them with `missing` using the base type definition
     - promote numeric values to a higher precision type (e.g., Int or Float64) to ensure sufficient precision
 """ 
 function decode(cfg::DecoderConfig, msg::FitIO.DataMessage; profile=PROFILE)
@@ -37,16 +37,16 @@ function decode(cfg::DecoderConfig, msg::FitIO.DataMessage; profile=PROFILE)
     _field_in_profile = _isinprofile(field)
     field_profile = _field_in_profile ? 
             profile.messages[_global_mesg_num].fields[field.field_id] : 
-            nothing
+            missing
 
     # Check for sub-field mapping
     sub_field = _field_in_profile ? 
       _resolve_subfield(field, msg; profile=profile) : 
-      nothing
+      missing
     
     # Use sub-field properties if matched, otherwise use main field
     # Ensure unit is a single value if it's a vector of identical values
-    if !isnothing(sub_field)
+    if !ismissing(sub_field) && !isnothing(sub_field)
       _field_name = sub_field[:name]
       _field_unit = _normalize_unit(sub_field[:units]) 
       # Note: sub_field has its own scale/offset that might differ
@@ -109,7 +109,7 @@ end
 _normalize_unit(unit::String) = unit
 
 function _normalize_unit(unit::Vector)::String
-  valid_units = filter(x -> !isempty(x) && !isnothing(x), unique(unit))
+  valid_units = filter(x -> !isempty(x) && !ismissing(x), unique(unit))
   isempty(valid_units) && return ""
   if length(valid_units) > 1
     @warn "Multiple unique units found: $valid_units. Returning the first one."
@@ -121,7 +121,7 @@ end
 
 
 """ 
-  Process invalid values by replacing them with `nothing`. The invalid value
+  Process invalid values by replacing them with `missing`. The invalid value
   is determined based on the base type definition in the profile.
 """
 function _process_invalid(def::FitIO.FieldDefinition, val)
@@ -130,7 +130,7 @@ function _process_invalid(def::FitIO.FieldDefinition, val)
 end
 
 # Helper functions using dispatch instead of branching
-_replace_invalid(val, invalid_val) = val == invalid_val ? nothing : val
+_replace_invalid(val, invalid_val) = val == invalid_val ? missing : val
 _replace_invalid(val::Vector, invalid_val) = [_replace_invalid(v, invalid_val) for v in val]
 
 
@@ -147,12 +147,12 @@ function _decode_enum(msg::FitIO.DataMessage, def::FitIO.FieldDefinition, raw_va
 
   field_profile = _field_in_profile ? 
     profile.messages[_global_mesg_num].fields[def.field_id] : 
-    nothing
+    missing
 
   # Check for sub-field mapping
   sub_field = _field_in_profile ? 
     _resolve_subfield(def, msg; profile=profile) : 
-    nothing
+    missing
 
   # Determine the effective field profile to use for decoding
   # (sub_field takes precedence over main field)
@@ -185,18 +185,18 @@ function _apply_scale_offset(msg::FitIO.DataMessage, def::FitIO.FieldDefinition,
 
   field_profile = _field_in_profile ? 
     profile.messages[_global_mesg_num][:fields][def.field_id] : 
-    nothing
+    missing
 
   # Check for sub-field mapping
   sub_field = _field_in_profile ? 
     _resolve_subfield(def, msg; profile=profile) : 
-    nothing
+    missing
 
   # Determine the effective field profile to use for decoding
   # (sub_field takes precedence over main field)
   effective_field_profile = !isnothing(sub_field) ? sub_field : field_profile
 
-  # Check if value is numeric-like (handles Nothing, Numbers, Vectors)
+  # Check if value is numeric-like (handles Missing, Numbers, Vectors)
   !_is_numeric_value(val) && return val
 
   scale_val = _extract_scale_value(effective_field_profile[:scale])
@@ -219,14 +219,14 @@ function _extract_scale_value(scale::Vector)
   return only(vals)
 end
 
-_apply_scale(::Nothing, scale) = nothing
+_apply_scale(::Missing, scale) = missing
 _apply_scale(val::Number, scale) = val / scale
 _apply_scale(val::Vector, scale) = map(v -> _apply_scale(v, scale), val)
 
 # Helper to check if a value is numeric or a vector of numerics
-_is_numeric_value(::Nothing) = false
+_is_numeric_value(::Missing) = false
 _is_numeric_value(::Number) = true
-_is_numeric_value(v::Vector) = !isempty(v) && all(x -> x isa Number || isnothing(x), v)
+_is_numeric_value(v::Vector) = !isempty(v) && all(x -> x isa Number || ismissing(x), v)
 _is_numeric_value(::Any) = false
 
 
@@ -404,10 +404,10 @@ _promote(val::Vector) = map(_promote, val)
 
 Convert Garmin FIT timestamp (seconds since FIT epoch) to Julia DateTime.
 """
-function convert_garmin_datetime(raw_value::Union{Number, Nothing})
-    # Handle nothing/invalid values
-    if raw_value === nothing
-        return nothing
+function convert_garmin_datetime(raw_value::Union{Number, Missing})
+    # Handle missing/invalid values
+    if ismissing(raw_value)
+        return missing
     end
 
     fit_epoch = Dates.unix2datetime(FitIO.FIT_EPOCH_OFFSET)
